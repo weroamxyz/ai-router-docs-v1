@@ -16,6 +16,14 @@ OpenAI Audio API provides three main functions:
 2. Speech-to-Text (STT) - Transcribe audio to text
 3. Audio Translation - Translate non-English audio to English text
 
+## File transcription with gpt-transcribe
+
+Use `gpt-transcribe` with `POST /v1/audio/transcriptions` for completed recordings. Send a multipart file and receive JSON containing `text`, detected `languages`, and duration `usage`. An empty detected-language array is valid.
+
+For ongoing microphone audio, use [`gpt-live-transcribe` through the Realtime API](/en/docs/api/openai-realtime#live-transcription), not this file-upload endpoint. Available models depend on your API key and configured channels.
+
+`gpt-transcribe` uses JSON output. Whisper subtitle formats, verbose timestamps, and speaker labels are not interchangeable with this model. See the [migration guide](https://developers.openai.com/cookbook/examples/migrating_from_whisper_to_gpt_transcribe) and [file transcription reference](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create).
+
 ## Request Examples
 
 <ExampleTabs items={["Text-to-Speech","Speech-to-Text","Audio Translation"]}>
@@ -56,20 +64,27 @@ The `voice` parameter accepts different voice options:
 
 <ExampleTab id="request-example-2">
 
-
 ```bash
 curl ((SITE_URL))/v1/audio/transcriptions \
   -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: multipart/form-data" \
-  -F file="@/path/to/file/audio.mp3" \
-  -F model="whisper-1"
+  -F 'file=@/path/to/audio.wav' \
+  -F 'model=gpt-transcribe' \
+  -F 'response_format=json' \
+  -F 'stream=false' \
+  -F 'prompt=A project meeting about an API integration.' \
+  -F 'keywords[]=API' \
+  -F 'keywords[]=WebSocket' \
+  -F 'languages[]=en' \
+  -F 'languages[]=zh'
 ```
 
 **Response Example:**
 
 ```json
 {
-  "text": "Hello, world!"
+  "text": "Hello, world!",
+  "languages": [{ "code": "en" }],
+  "usage": { "type": "duration", "seconds": 12 }
 }
 ```
 
@@ -172,40 +187,43 @@ Where `$API_KEY` is your API key.
 <ParameterTree>
   <ParameterField id="openai-audio-heading-file-6" name="file" type="File" required>
 
-    - Supported formats: flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm
-    Audio file to transcribe
+    Audio file: flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, or webm. OpenAI accepts files up to 25 MB; a channel may impose additional limits.
   </ParameterField>
   <ParameterField id="openai-audio-heading-model-7" name="model" type="String" required>
 
-    - Currently only supports: whisper-1
-    Model ID to use
+    `gpt-transcribe` for file transcription. `whisper-1` remains a legacy option on channels that still provide it.
   </ParameterField>
-  <ParameterField id="openai-audio-heading-language-8" name="language" type="String">
+  <ParameterField id="openai-audio-heading-languages" name="languages[]" type="Array of strings">
 
-    - Format: ISO-639-1 (e.g., "en")
-    Language of the audio, providing this can improve accuracy
+    Optional expected language hints, such as `en` and `zh`. Repeat this multipart field for multiple languages. Do not also send `language`.
+  </ParameterField>
+  <ParameterField id="openai-audio-heading-keywords" name="keywords[]" type="Array of strings">
+
+    Optional literal terms. Repeat the field for multiple hints. Each term must be a single line without angle brackets, carriage returns, or line feeds. Hints do not force words into the transcript.
   </ParameterField>
   <ParameterField id="openai-audio-heading-prompt-9" name="prompt" type="String">
 
-    Text to guide the model's style or continue from a previous audio segment
+    Optional context about the recording or domain. Keep it relevant and within the model limit.
   </ParameterField>
   <ParameterField id="openai-audio-heading-response-format-10" name="response_format" type="String">
 
-    - Default: json
-    - Optional values: json, text, srt, verbose_json, vtt
-    Output format
+    Use `json` for `gpt-transcribe` (default). Legacy Whisper also accepts `text`, `srt`, `verbose_json`, and `vtt`.
+  </ParameterField>
+  <ParameterField id="openai-audio-heading-stream" name="stream" type="Boolean">
+
+    Default `false`; use `false` for this platform guide. OpenAI supports file SSE with `true`, but the current router buffers file responses and does not provide incremental SSE handling or reliable duration settlement for that mode. Use Realtime for live audio.
+  </ParameterField>
+  <ParameterField id="openai-audio-heading-language-8" name="language" type="String">
+
+    Legacy single-language hint for Whisper. For `gpt-transcribe`, use `languages[]` instead.
   </ParameterField>
   <ParameterField id="openai-audio-heading-temperature-11" name="temperature" type="Number">
 
-    - Default: 0
-    - Range: 0 - 1
-    Sampling temperature, higher values make output more random
+    Legacy Whisper sampling setting, from 0 to 1. It is not needed in the `gpt-transcribe` example.
   </ParameterField>
-  <ParameterField id="openai-audio-heading-timestamp-granularities-12" name="timestamp_granularities" type="Array">
+  <ParameterField id="openai-audio-heading-timestamp-granularities-12" name="timestamp_granularities[]" type="Array of strings">
 
-    - Default: segment
-    - Optional values: word, segment
-    Granularity of transcription timestamps
+    Legacy Whisper only: `word` or `segment`, with `response_format=verbose_json`. Not a `gpt-transcribe` timestamp feature.
   </ParameterField>
 </ParameterTree>
 
@@ -263,7 +281,7 @@ Returns binary audio file content.
 }
 ```
 
-##### Detailed JSON Format
+##### Legacy Whisper verbose_json Format
 
 ```json
 {
