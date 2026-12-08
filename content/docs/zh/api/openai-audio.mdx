@@ -16,6 +16,14 @@ OpenAI 音频 API 提供了三个主要功能:
 2. 语音转文本(STT) - 将音频转录为文本
 3. 音频翻译 - 将非英语音频翻译成英语文本
 
+## 使用 gpt-transcribe 转录音频文件
+
+使用 `gpt-transcribe` 调用 `POST /v1/audio/transcriptions` 转录已完成的录音。通过 multipart 表单上传文件，返回包含 `text`、检测到的 `languages` 和时长 `usage` 的 JSON。检测语言数组为空也是有效结果。
+
+持续输入的麦克风音频请使用 [Realtime API 的 `gpt-live-transcribe`](/zh/docs/api/openai-realtime#live-transcription)，而不是文件上传接口。模型是否可用取决于 API 密钥权限和已配置的渠道。
+
+`gpt-transcribe` 使用 JSON 输出。Whisper 的字幕格式、详细时间戳和说话人标签不能直接用于此模型。参阅[迁移指南](https://developers.openai.com/cookbook/examples/migrating_from_whisper_to_gpt_transcribe)和[文件转录参数参考](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create)。
+
 ## 请求示例
 
 <ExampleTabs items={["文本转语音","语音转文本","音频翻译"]}>
@@ -56,20 +64,27 @@ curl ((SITE_URL))/v1/audio/speech \
 
 <ExampleTab id="request-example-2">
 
-
 ```bash
 curl ((SITE_URL))/v1/audio/transcriptions \
   -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: multipart/form-data" \
-  -F file="@/path/to/file/audio.mp3" \
-  -F model="whisper-1"
+  -F 'file=@/path/to/audio.wav' \
+  -F 'model=gpt-transcribe' \
+  -F 'response_format=json' \
+  -F 'stream=false' \
+  -F 'prompt=A project meeting about an API integration.' \
+  -F 'keywords[]=API' \
+  -F 'keywords[]=WebSocket' \
+  -F 'languages[]=en' \
+  -F 'languages[]=zh'
 ```
 
-**响应示例:**
+**响应示例：**
 
 ```json
 {
-  "text": "你好,世界!"
+  "text": "Hello, world!",
+  "languages": [{ "code": "en" }],
+  "usage": { "type": "duration", "seconds": 12 }
 }
 ```
 
@@ -180,56 +195,45 @@ Authorization: Bearer $API_KEY
 #### 语音转文本
 
 <ParameterTree>
-  <ParameterField id="openai-audio-heading-file-6" name="file" type="unknown">
+  <ParameterField id="openai-audio-heading-file-6" name="file" type="File" required>
 
-    - 类型：文件
-    - 必需：是
-    - 支持格式：flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm
-    - 说明：要转录的音频文件
+    音频文件：flac、mp3、mp4、mpeg、mpga、m4a、ogg、wav 或 webm。OpenAI 文件上限为 25 MB；渠道可能有其他限制。
   </ParameterField>
-  <ParameterField id="openai-audio-heading-model-7" name="model" type="unknown">
+  <ParameterField id="openai-audio-heading-model-7" name="model" type="String" required>
 
-    - 类型：字符串
-    - 必需：是
-    - 当前仅支持：whisper-1
-    - 说明：要使用的模型 ID
+    文件转录使用 `gpt-transcribe`。仍提供旧模型的渠道也可使用 `whisper-1`。
   </ParameterField>
-  <ParameterField id="openai-audio-heading-language-8" name="language" type="unknown">
+  <ParameterField id="openai-audio-heading-languages" name="languages[]" type="Array of strings">
 
-    - 类型：字符串
-    - 必需：否
-    - 格式：ISO-639-1 (如 "en")
-    - 说明：音频的语言,提供可提高准确性
+    可选的预期输入语言，例如 `en` 和 `zh`。多种语言使用重复的 multipart 字段，不要同时传入 `language`。
   </ParameterField>
-  <ParameterField id="openai-audio-heading-prompt-9" name="prompt" type="unknown">
+  <ParameterField id="openai-audio-heading-keywords" name="keywords[]" type="Array of strings">
 
-    - 类型：字符串
-    - 必需：否
-    - 说明：用于指导模型风格或继续前一段音频的文本
+    可选的词汇提示。多个提示使用重复字段。每个提示必须为单行，不得包含尖括号、回车或换行；提示不会强制插入转录文本。
   </ParameterField>
-  <ParameterField id="openai-audio-heading-response-format-10" name="response_format" type="unknown">
+  <ParameterField id="openai-audio-heading-prompt-9" name="prompt" type="String">
 
-    - 类型：字符串
-    - 必需：否
-    - 默认值：json
-    - 可选值：json, text, srt, verbose_json, vtt
-    - 说明：输出格式
+    可选的录音背景或领域上下文。内容应与录音相关，并遵守模型长度限制。
   </ParameterField>
-  <ParameterField id="openai-audio-heading-temperature-11" name="temperature" type="unknown">
+  <ParameterField id="openai-audio-heading-response-format-10" name="response_format" type="String">
 
-    - 类型：数字
-    - 必需：否
-    - 默认值：0
-    - 范围：0 - 1
-    - 说明：采样温度,较高的值使输出更随机
+    `gpt-transcribe` 使用 `json`（默认值）。旧版 Whisper 另支持 `text`、`srt`、`verbose_json` 和 `vtt`。
   </ParameterField>
-  <ParameterField id="openai-audio-heading-timestamp-granularities-12" name="timestamp_granularities" type="unknown">
+  <ParameterField id="openai-audio-heading-stream" name="stream" type="Boolean">
 
-    - 类型：数组
-    - 必需：否
-    - 默认值：segment
-    - 可选值：word, segment
-    - 说明：转录的时间戳粒度
+    默认为 `false`，本平台示例使用 `false`。OpenAI 支持设置为 `true` 以返回文件转录 SSE，但当前路由器会缓冲文件响应，尚未提供该模式的增量 SSE 处理及可靠的时长结算。实时音频请使用 Realtime。
+  </ParameterField>
+  <ParameterField id="openai-audio-heading-language-8" name="language" type="String">
+
+    Whisper 的旧版单语言提示。`gpt-transcribe` 请改用 `languages[]`。
+  </ParameterField>
+  <ParameterField id="openai-audio-heading-temperature-11" name="temperature" type="Number">
+
+    Whisper 的旧版采样设置，范围为 0 到 1。`gpt-transcribe` 示例不需要此参数。
+  </ParameterField>
+  <ParameterField id="openai-audio-heading-timestamp-granularities-12" name="timestamp_granularities[]" type="Array of strings">
+
+    仅用于旧版 Whisper：`word` 或 `segment`，并设置 `response_format=verbose_json`。这不是 `gpt-transcribe` 的时间戳功能。
   </ParameterField>
 </ParameterTree>
 
@@ -297,7 +301,7 @@ Authorization: Bearer $API_KEY
 }
 ```
 
-##### 详细 JSON 格式
+##### 旧版 Whisper verbose_json 格式
 
 ```json
 {

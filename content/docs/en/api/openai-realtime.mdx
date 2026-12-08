@@ -9,6 +9,144 @@ import { Callout } from 'fumadocs-ui/components/callout';
 - [OpenAI Realtime WebRTC](https://platform.openai.com/docs/guides/realtime-webrtc)
 - [OpenAI Realtime WebSocket](https://platform.openai.com/docs/guides/realtime-websocket)
 </Callout>
+<a id="live-transcription" />
+
+## Live transcription with gpt-live-transcribe
+
+Use a dedicated transcription session for microphone or other ongoing audio. It returns text, not spoken assistant replies. For completed recordings, use [OpenAI Audio](/en/docs/api/openai-audio).
+
+This platform supports this workflow over WebSocket. This section does not imply support for WebRTC or ephemeral-session creation endpoints.
+
+### Connect and configure
+
+Connect with `intent=transcription`. Omit the URL `model`; the router selects `gpt-live-transcribe` by default, and the session configuration selects the transcription model. Use a key with access to that model. Do not send `OpenAI-Beta: realtime=v1`.
+
+```javascript
+import WebSocket from 'ws';
+
+const ws = new WebSocket(
+  'wss://((SITE_HOST))/v1/realtime?intent=transcription',
+  { headers: { Authorization: `Bearer ${process.env.API_KEY}` } }
+);
+
+ws.on('message', (raw) => {
+  const event = JSON.parse(raw.toString());
+  console.log(event);
+  // Send session.update after session.created.
+  // Start audio only after session.updated confirms the configuration.
+});
+ws.on('error', console.error);
+```
+
+After `session.created`, send the following configuration. Wait for `session.updated` before sending audio. Context hints and `delay` are optional.
+
+```json
+{
+  "type": "session.update",
+  "session": {
+    "type": "transcription",
+    "audio": {
+      "input": {
+        "format": { "type": "audio/pcm", "rate": 24000 },
+        "transcription": {
+          "model": "gpt-live-transcribe",
+          "prompt": "A project meeting about an API integration.",
+          "keywords": ["API", "WebSocket"],
+          "languages": ["en", "zh"],
+          "delay": "low"
+        },
+        "turn_detection": null
+      }
+    }
+  }
+}
+```
+
+<ParameterTree>
+  <ParameterField id="live-transcription-0" name="session.type" type="String">
+
+    Required: `transcription`.
+  </ParameterField>
+  <ParameterField id="live-transcription-1" name="session.audio.input.format" type="Object">
+
+    Mono, little-endian PCM16: `type=audio/pcm`, `rate=24000`. Send raw samples, without a WAV header.
+  </ParameterField>
+  <ParameterField id="live-transcription-2" name="session.audio.input.transcription.model" type="String">
+
+    Use `gpt-live-transcribe`. The model is fixed for the connection; the router applies channel model/deployment mapping.
+  </ParameterField>
+  <ParameterField id="live-transcription-3" name="session.audio.input.transcription.prompt" type="String">
+
+    Optional recording/domain context.
+  </ParameterField>
+  <ParameterField id="live-transcription-4" name="session.audio.input.transcription.keywords" type="Array of strings">
+
+    Optional single-line literal hints; no angle brackets or line breaks.
+  </ParameterField>
+  <ParameterField id="live-transcription-5" name="session.audio.input.transcription.languages" type="Array of strings">
+
+    Optional expected language hints; use `languages`, not singular `language`.
+  </ParameterField>
+  <ParameterField id="live-transcription-6" name="session.audio.input.transcription.delay" type="String">
+
+    Optional: `minimal`, `low`, `medium`, `high`, or `xhigh`. Higher values trade latency for context; they are not fixed millisecond delays.
+  </ParameterField>
+  <ParameterField id="live-transcription-7" name="session.audio.input.turn_detection" type="null">
+
+    Omit or set `null`; server/semantic VAD is unsupported for this model. Commit turns explicitly.
+  </ParameterField>
+</ParameterTree>
+
+### Audio and session lifecycle
+
+1. Capture/resample microphone audio to 24 kHz PCM16. Base64-encode each chunk. A 100 ms chunk is 4,800 PCM bytes; chunk size is a client choice.
+2. Send `input_audio_buffer.append` events continuously while receiving server events.
+3. At the end of a turn, send `input_audio_buffer.commit`. Its acknowledgement provides an `item_id`.
+4. Match deltas, final transcripts, and failures by `item_id` and `content_index`; do not infer turn order from completion arrival.
+5. For shutdown, stop capture, flush remaining samples, commit, wait for final results, then close the WebSocket. A commit does not close the connection.
+
+```javascript
+// pcmChunk is a Buffer of raw PCM16 samples, not a compressed audio file.
+ws.send(JSON.stringify({
+  type: 'input_audio_buffer.append',
+  audio: pcmChunk.toString('base64'),
+}));
+
+// Send after the final append for the turn.
+ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+```
+
+### Transcription events
+
+```json
+{
+  "type": "conversation.item.input_audio_transcription.delta",
+  "item_id": "item_001",
+  "content_index": 0,
+  "delta": "Hello"
+}
+```
+
+```json
+{
+  "type": "conversation.item.input_audio_transcription.completed",
+  "item_id": "item_001",
+  "content_index": 0,
+  "transcript": "Hello, world!",
+  "usage": { "type": "duration", "seconds": 3.5 }
+}
+```
+
+Read duration from the final event: `usage.type=duration` and `usage.seconds`. Billing uses audio duration, not transcription token counts or connection wall time. Deltas are provisional. Failed turns emit `conversation.item.input_audio_transcription.failed`; protocol/configuration failures emit `error`.
+
+The router currently requires `session.audio.input.transcription` on each session update and only accepts the audio format above. Use OpenAI, Azure, or a Custom channel with a compatible transcription WebSocket upstream. On Azure, map the public model name to the deployed model name when needed.
+
+See the [transcription guide](https://developers.openai.com/api/docs/guides/realtime-transcription), [client events](https://developers.openai.com/api/reference/resources/realtime/client-events), and [server events](https://developers.openai.com/api/reference/resources/realtime/server-events).
+
+<Callout type="info" title="Legacy conversation reference">
+The remaining conversation examples and parameter tables retain the older conversation/Beta format. They do not describe the GA transcription session above; do not copy their VAD, response.create, or Beta-header settings into it.
+</Callout>
+
 ## Overview
 
 ### Introduction
@@ -36,10 +174,11 @@ OpenAI Realtime API provides two connection methods:
 
 ## Supported Models
 
-Currently supported models include:
+The live transcription model is listed alongside the historical conversation models below. The preview models are retired at OpenAI; channel availability varies.
 
 | Model | Description |
 | --- | --- |
+| **gpt-live-transcribe** | GA transcription session; see the guide above. |
 | **gpt-4o-realtime-preview** | GPT-4o Realtime model |
 | **gpt-4o-realtime-preview-2024-12-17** | GPT-4o Realtime model (2024-12-17 version) |
 | **gpt-4o-mini-realtime-preview** | GPT-4o Mini Realtime model |

@@ -9,6 +9,144 @@ import { Callout } from 'fumadocs-ui/components/callout';
 - [OpenAI Realtime WebRTC](https://platform.openai.com/docs/guides/realtime-webrtc)
 - [OpenAI Realtime WebSocket](https://platform.openai.com/docs/guides/realtime-websocket)
 </Callout>
+<a id="live-transcription" />
+
+## 使用 gpt-live-transcribe 实时转录
+
+麦克风或其他持续输入的音频应使用独立转录会话，返回文本而不是助手语音回复。已完成的录音请使用 [OpenAI 音频接口](/zh/docs/api/openai-audio)。
+
+本平台通过 WebSocket 支持此流程；本节不表示支持 WebRTC 或临时会话密钥创建接口。
+
+### 连接与配置
+
+使用 `intent=transcription` 建立连接，URL 中省略 `model`。路由器默认选择 `gpt-live-transcribe`，转录模型在会话配置中指定。API 密钥必须有该模型的权限。不要发送 `OpenAI-Beta: realtime=v1`。
+
+```javascript
+import WebSocket from 'ws';
+
+const ws = new WebSocket(
+  'wss://((SITE_HOST))/v1/realtime?intent=transcription',
+  { headers: { Authorization: `Bearer ${process.env.API_KEY}` } }
+);
+
+ws.on('message', (raw) => {
+  const event = JSON.parse(raw.toString());
+  console.log(event);
+  // Send session.update after session.created.
+  // Start audio only after session.updated confirms the configuration.
+});
+ws.on('error', console.error);
+```
+
+收到 `session.created` 后发送以下配置，等待 `session.updated` 后再发送音频。上下文提示和 `delay` 为可选参数。
+
+```json
+{
+  "type": "session.update",
+  "session": {
+    "type": "transcription",
+    "audio": {
+      "input": {
+        "format": { "type": "audio/pcm", "rate": 24000 },
+        "transcription": {
+          "model": "gpt-live-transcribe",
+          "prompt": "A project meeting about an API integration.",
+          "keywords": ["API", "WebSocket"],
+          "languages": ["en", "zh"],
+          "delay": "low"
+        },
+        "turn_detection": null
+      }
+    }
+  }
+}
+```
+
+<ParameterTree>
+  <ParameterField id="live-transcription-0" name="session.type" type="String">
+
+    必需，值为 `transcription`。
+  </ParameterField>
+  <ParameterField id="live-transcription-1" name="session.audio.input.format" type="Object">
+
+    单声道、小端 PCM16：`type=audio/pcm`、`rate=24000`。发送原始采样数据，不包含 WAV 文件头。
+  </ParameterField>
+  <ParameterField id="live-transcription-2" name="session.audio.input.transcription.model" type="String">
+
+    使用 `gpt-live-transcribe`。连接内不能切换模型；路由器会应用渠道的模型或部署名称映射。
+  </ParameterField>
+  <ParameterField id="live-transcription-3" name="session.audio.input.transcription.prompt" type="String">
+
+    可选的录音或领域上下文。
+  </ParameterField>
+  <ParameterField id="live-transcription-4" name="session.audio.input.transcription.keywords" type="Array of strings">
+
+    可选的单行词汇提示，不得包含尖括号或换行。
+  </ParameterField>
+  <ParameterField id="live-transcription-5" name="session.audio.input.transcription.languages" type="Array of strings">
+
+    可选的预期输入语言提示，使用 `languages`，而不是单数的 `language`。
+  </ParameterField>
+  <ParameterField id="live-transcription-6" name="session.audio.input.transcription.delay" type="String">
+
+    可选：`minimal`、`low`、`medium`、`high` 或 `xhigh`。较高值会增加上下文及延迟，不代表固定的毫秒数。
+  </ParameterField>
+  <ParameterField id="live-transcription-7" name="session.audio.input.turn_detection" type="null">
+
+    省略或设置为 `null`。此模型不支持服务器 VAD 或语义 VAD，必须显式提交音频轮次。
+  </ParameterField>
+</ParameterTree>
+
+### 音频与会话流程
+
+1. 将麦克风音频转换为 24 kHz PCM16，逐块进行 Base64 编码。100 毫秒对应 4,800 字节 PCM；块大小由客户端选择。
+2. 持续发送 `input_audio_buffer.append`，同时接收服务器事件。
+3. 一轮音频结束时发送 `input_audio_buffer.commit`；确认事件会提供 `item_id`。
+4. 按 `item_id` 和 `content_index` 关联增量文本、最终文本及失败事件，不要根据完成事件的到达顺序判断轮次。
+5. 结束时先停止录音、发送剩余采样并提交，等待最终结果后再关闭 WebSocket。提交不会关闭连接。
+
+```javascript
+// pcmChunk is a Buffer of raw PCM16 samples, not a compressed audio file.
+ws.send(JSON.stringify({
+  type: 'input_audio_buffer.append',
+  audio: pcmChunk.toString('base64'),
+}));
+
+// Send after the final append for the turn.
+ws.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+```
+
+### 转录事件
+
+```json
+{
+  "type": "conversation.item.input_audio_transcription.delta",
+  "item_id": "item_001",
+  "content_index": 0,
+  "delta": "Hello"
+}
+```
+
+```json
+{
+  "type": "conversation.item.input_audio_transcription.completed",
+  "item_id": "item_001",
+  "content_index": 0,
+  "transcript": "Hello, world!",
+  "usage": { "type": "duration", "seconds": 3.5 }
+}
+```
+
+从最终事件读取时长：`usage.type=duration`、`usage.seconds`。按音频时长计费，而不是转录 token 数或连接经过时间。增量文本可能修订。转录失败返回 `conversation.item.input_audio_transcription.failed`，协议或配置错误返回 `error`。
+
+当前路由器要求每次会话更新都包含 `session.audio.input.transcription`，且仅支持上述音频格式。请使用 OpenAI、Azure 或上游支持兼容转录 WebSocket 的 Custom 渠道。Azure 部署名称与公开模型名不同时，需要配置模型映射。
+
+参阅[转录指南](https://developers.openai.com/api/docs/guides/realtime-transcription)、[客户端事件](https://developers.openai.com/api/reference/resources/realtime/client-events)和[服务器事件](https://developers.openai.com/api/reference/resources/realtime/server-events)。
+
+<Callout type="info" title="旧版对话参考">
+以下对话示例和参数表保留旧版对话及 Beta 格式，不适用于上方的 GA 转录会话；不要将其中的 VAD、response.create 或 Beta 请求头配置复制到转录会话中。
+</Callout>
+
 ## 概述
 
 ### 简介
@@ -36,10 +174,11 @@ OpenAI Realtime API 提供两种连接方式：
 
 ## 支持的模型
 
-目前支持的模型包括：
+下表列出实时转录模型和历史对话模型。OpenAI 已停用预览模型；是否可用取决于上游渠道。
 
 | 模型 | 描述 |
 | --- | --- |
+| **gpt-live-transcribe** | GA 转录会话，使用方式见上文。 |
 | **gpt-4o-realtime-preview** | GPT-4o 实时对话模型 |
 | **gpt-4o-realtime-preview-2024-12-17** | GPT-4o 实时对话模型（2024-12-17 版本） |
 | **gpt-4o-mini-realtime-preview** | GPT-4o Mini 实时对话模型 |
