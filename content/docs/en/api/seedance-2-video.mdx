@@ -3,7 +3,7 @@ title: SeeDance Video Generation
 sectionLayout: api
 ---
 
-ByteDance Doubao SeeDance provides high-quality video generation models. This document describes the complete API interface specification for using SeeDance 2.0 and SeeDance 2.5 models for video generation. All video generation calls use the same `/v1/video/generations` endpoint, with different parameters depending on the use case.
+ByteDance Doubao SeeDance provides high-quality video generation models. This document describes the complete API interface specification for using SeeDance 2.0, 2.5, and 2.6 models for video generation. All video generation calls use the same `/v1/video/generations` endpoint, with different parameters depending on the use case.
 
 ---
 
@@ -16,11 +16,15 @@ Currently supported models include:
 | **doubao-seedance-2-0-fast-260128** | SeeDance 2.0 fast video generation model |
 | **doubao-seedance-2-0-260128** | SeeDance 2.0 video generation model |
 | **doubao-seedance-2-5-260628** | SeeDance 2.5 video generation model |
+| **doubao-seedance-2-6-261215** | SeeDance 2.6 video generation model |
+| **doubao-seedance-2-6-flash-261215** | SeeDance 2.6 Flash video generation model |
 | **dreamina-seedance-2-0-fast-260128** | SeeDance 2.0 fast video generation model (overseas version) |
 | **dreamina-seedance-2-0-260128** | SeeDance 2.0 video generation model (overseas version) |
 | **dreamina-seedance-2-5-260628** | SeeDance 2.5 video generation model (overseas version) |
+| **dreamina-seedance-2-6-261215** | SeeDance 2.6 video generation model (overseas version) |
+| **dreamina-seedance-2-6-flash-261215** | SeeDance 2.6 Flash video generation model (overseas version) |
 
-The request format is identical for every model above. The allowed values for some parameters differ between the 2.0 and 2.5 families — see [Model Differences](#model-differences).
+The request format is identical for every model above. The allowed values for some parameters differ by model — see [Model Differences](#model-differences).
 
 ---
 
@@ -57,19 +61,37 @@ queued → in_progress → completed
 
 ## Model Differences
 
-SeeDance 2.5 accepts the same request shape as 2.0, but raises every reference-input ceiling, adds audio-only input and `mov` output, and constrains the aspect ratio in some modes. Requests that exceed the limits of the selected model are rejected with a `400 invalid_request` error before they reach the upstream provider.
+SeeDance 2.5 and 2.6 accept the same request shape as 2.0, but raise reference limits, add audio-only input and `mov` output, and constrain the aspect ratio in some modes. Requests that exceed the limits of the selected model are rejected with a `400 invalid_request` error before they reach the upstream provider.
 
-| Parameter / capability | SeeDance 2.0 series | SeeDance 2.5 |
+| Parameter / capability | SeeDance 2.0 series | SeeDance 2.5 / 2.6 |
 | --- | --- | --- |
 | `duration` | Default `5`. Integers `4`–`15`, or `-1` for automatic duration | Default `-1`. Integers `4`–`30`, or `-1` for automatic duration. Video editing tasks accept `-1` only |
-| `size` (resolution) | Default `720p`. `480p`, `720p`; `doubao-seedance-2-0-260128` and `dreamina-seedance-2-0-260128` also accept `1080p` and `4k` | Default `720p`. `480p`, `720p` |
+| `size` (output resolution) | Default `720p`. See the table below | Default `720p`. See the table below |
 | `metadata.ratio` | Default `adaptive`. `16:9`, `4:3`, `1:1`, `3:4`, `9:16`, `21:9`, `adaptive` | Same values for text-to-video and reference-to-video. First/last-frame, video editing and video extension accept `adaptive` only |
-| Reference images | Up to **9** | Up to **30** |
-| Reference videos | Up to **3**; see [constraints](#reference-videos-example) | Up to **10**; see [constraints](#reference-videos-example) |
-| Reference audio | Up to **3**; requires at least one reference image or video | Up to **10**; may be used on its own (see [Audio-Only Reference](#audio-only-reference-example)) |
+| Reference images | Up to **9** | Up to **30** (Flash: **10**) |
+| Reference videos | Up to **3**; see [constraints](#reference-videos-example) | Up to **10** (Flash: **5**); see [constraints](#reference-videos-example) |
+| Reference audio | Up to **3**; requires at least one reference image or video | Up to **10** (Flash: **5**); may be used on its own (see [Audio-Only Reference](#audio-only-reference-example)) |
 | Image input formats | `jpeg`, `png`, `webp`, `bmp`, `tiff`, `gif` | Also `heic` and `heif` |
 | `metadata.output_format` | Not supported (always `mp4`) | `mp4` (default) or `mov` |
 | Video editing / extension | Not supported | Supported (see [Video Editing and Extension](#video-editing-extension-example)) |
+
+
+| Model | Allowed output `size` |
+| --- | --- |
+| 2.0 Fast | `480p`, `720p` |
+| 2.0, 2.5 | `480p`, `720p`, `1080p`, `4k` |
+| 2.6 | `720p`, `1080p`, `4k` |
+| 2.6 Flash | `480p`, `720p`, `1080p` |
+
+**4K playback.** SeeDance 2.6 encodes `4k` video in 10-bit H.265 (HEVC). Some browsers may play audio without a picture. Download the original and open it in VLC, or request `1080p` for browser playback.
+
+**Request validation.** Supply a prompt or media. Use `metadata.imageMode` set to `reference` when combining images with video or audio. Keyframes cannot be combined with reference videos or audio. SeeDance 2.6 does not support `metadata.frames`, `metadata.camera_fixed`, or `metadata.draft_task`. Omit `metadata.draft` or set it to `false`.
+Allowed metadata values for all listed models
+
+- `metadata.priority`: `0`–`9`
+- `metadata.execution_expires_after`: `3600`–`259200` seconds
+- `metadata.safety_identifier`: up to 64 characters
+- `metadata.seed`: `-1`–`2147483647` (direct Dreamina models only)
 
 ## 1. Submit Video Generation Task (/v1/video/generations)
 
@@ -77,7 +99,7 @@ Choose the example that matches your input assets and intended workflow, then ad
 
 ### Usage Examples
 
-Examples 1–5 apply to both the 2.0 and 2.5 families; substitute any supported model name and observe the limits in [Model Differences](#model-differences). Examples 6–7 cover capabilities that only exist on SeeDance 2.5.
+Examples 1–5 apply to all three families; substitute any supported model name and observe the limits in [Model Differences](#model-differences). Examples 6–7 cover capabilities that require SeeDance 2.5 or 2.6.
 
 <ExampleTabs
   items={[
@@ -86,8 +108,8 @@ Examples 1–5 apply to both the 2.0 and 2.5 families; substitute any supported 
     'Reference images',
     'Reference videos',
     'Multimodal',
-    'Audio only (2.5)',
-    'Edit/extend (2.5)',
+    'Audio only (2.5/2.6)',
+    'Edit/extend (2.5/2.6)',
   ]}
 >
 <ExampleTab id="text-prompt-example">
@@ -138,7 +160,7 @@ Provide one or two image URLs in `images`: the first entry is the first frame; w
 
 <ExampleTab id="reference-images-example">
 
-This flow also uses the top-level `images` array. Set `metadata.imageMode` to `reference` so each URL is treated as a **reference image** (not first/last frame). In this mode you can pass **up to nine** images on 2.0 models and **up to thirty** on 2.5 models. Optional top-level `duration` and `size` work the same as in **Basic Text Prompt**. In the prompt, reference images with tags such as `[image 1]`, `[image 2]`, … in the same order as `images`.
+This flow also uses the top-level `images` array. Set `metadata.imageMode` to `reference` so each URL is treated as a **reference image** (not first/last frame). In this mode you can pass **up to nine** images on 2.0 models and **up to thirty** on 2.5 and 2.6 models. Optional top-level `duration` and `size` work the same as in **Basic Text Prompt**. In the prompt, reference images with tags such as `[image 1]`, `[image 2]`, … in the same order as `images`.
 
 **Request body:**
 
@@ -163,8 +185,8 @@ This flow also uses the top-level `images` array. Set `metadata.imageMode` to `r
 
 **Constraints on each reference image:**
 
-- **Count:** up to **9** images on 2.0 models, up to **30** on 2.5 models.
-- **Format:** `jpeg`, `png`, `webp`, `bmp`, `tiff`, `gif`; 2.5 models also accept `heic` and `heif`.
+- **Count:** up to **9** images on 2.0 models, up to **30** (Flash: **10**) on 2.5 and 2.6 models.
+- **Format:** `jpeg`, `png`, `webp`, `bmp`, `tiff`, `gif`; 2.5 and 2.6 models also accept `heic` and `heif`.
 - **Aspect ratio** (width ÷ height): between **0.4** and **2.5** (inclusive).
 - **Width and height** (pixels): each between **300** and **6000** (inclusive).
 - **File size:** each image must not exceed **30 MB**, and the whole request body must not exceed **64 MB**. Prefer URLs over base64 for large files.
@@ -173,7 +195,7 @@ This flow also uses the top-level `images` array. Set `metadata.imageMode` to `r
 
 <ExampleTab id="reference-videos-example">
 
-Pass reference clip URLs in `metadata.referenceVideos` (up to **three** on 2.0 models, up to **ten** on 2.5 models). The prompt can refer to them in order (e.g. `[video 1]`, `[video 2]`, `[video 3]`).
+Pass reference clip URLs in `metadata.referenceVideos` (up to **three** on 2.0 models, up to **ten** (Flash: **5**) on 2.5 and 2.6 models). The prompt can refer to them in order (e.g. `[video 1]`, `[video 2]`, `[video 3]`).
 
 **Request body:**
 
@@ -197,7 +219,7 @@ Pass reference clip URLs in `metadata.referenceVideos` (up to **three** on 2.0 m
 
 **Constraints on each reference video (and inputs overall):**
 
-- **Count:** at most 3 URLs in `referenceVideos` on 2.0 models, at most 10 on 2.5 models.
+- **Count:** at most 3 URLs in `referenceVideos` on 2.0 models, at most 10 (Flash: 5) on 2.5 and 2.6 models.
 - **Container format:** `mp4` or `mov`.
 - **Resolution:** `480p` or `720p` on 2.0 models; `480p`, `720p`, `1080p` or `4k` on 2.5 models.
 - **Duration per clip:** on 2.0 models each video must be between **2** and **15** seconds (inclusive) and the **combined** duration of all input videos must not exceed **15** seconds; on 2.5 models each video must be between **2** and **30** seconds and the combined duration must not exceed **30** seconds.
@@ -241,11 +263,11 @@ Combine **reference images** (`images` + `metadata.imageMode`: `reference`), **r
 
 **Constraints on each reference audio clip:**
 
-- **Count:** at most 3 URLs in `referenceAudio` on 2.0 models, at most 10 on 2.5 models.
+- **Count:** at most 3 URLs in `referenceAudio` on 2.0 models, at most 10 (Flash: 5) on 2.5 and 2.6 models.
 - **Format:** `wav` or `mp3`.
 - **Duration per clip:** on 2.0 models each clip must be between **2** and **15** seconds (inclusive) with a **combined** duration of at most **15** seconds; on 2.5 models each clip must be between **2** and **30** seconds with a combined duration of at most **30** seconds.
 - **File size:** each file must not exceed **15 MB**, and the whole request body must not exceed **64 MB**. Prefer URLs over base64 for large files.
-- **Companion input:** on 2.0 models `referenceAudio` requires at least one reference image or reference video; requests without one are rejected with `400 invalid_request`. 2.5 models accept audio on its own.
+- **Companion input:** on 2.0 models `referenceAudio` requires at least one reference image or reference video; requests without one are rejected with `400 invalid_request`. 2.5 and 2.6 models accept audio on its own.
 
 Generated audio is always mono, regardless of how many channels the input audio has.
 
@@ -253,7 +275,7 @@ Generated audio is always mono, regardless of how many channels the input audio 
 
 <ExampleTab id="audio-only-reference-example">
 
-SeeDance 2.5 is the first family that accepts reference audio with no accompanying image or video. Pass the clip(s) in `metadata.referenceAudio` and describe the footage that should be generated around them; the model synchronises the visuals to the supplied audio. The same audio constraints as in [Multimodal References](#multimodal-references-example) apply.
+SeeDance 2.5 and 2.6 accept reference audio with no accompanying image or video. Pass the clip(s) in `metadata.referenceAudio` and describe the footage that should be generated around them; the model synchronises the visuals to the supplied audio. The same audio constraints as in [Multimodal References](#multimodal-references-example) apply.
 
 Sending this request to a 2.0 model returns `400 invalid_request`.
 
@@ -279,7 +301,7 @@ Sending this request to a 2.0 model returns `400 invalid_request`.
 
 <ExampleTab id="video-editing-extension-example">
 
-SeeDance 2.5 can also **edit** a source clip (restyle it, change its setting, replace its audio while keeping the original motion) or **extend** it forwards or backwards. Both flows pass the source clip in `metadata.referenceVideos` and describe the intended change in the prompt.
+SeeDance 2.5 or 2.6 can also **edit** a source clip (restyle it, change its setting, replace its audio while keeping the original motion) or **extend** it forwards or backwards. Both flows pass the source clip in `metadata.referenceVideos` and describe the intended change in the prompt.
 
 The task type is inferred from the input assets and the prompt, so write the prompt explicitly — say "keep the original footage and only change …" for an edit, or "continue from the final frame …" for an extension. Both flows have stricter parameter constraints than plain reference-to-video:
 
@@ -332,20 +354,20 @@ The task type is inferred from the input assets and the prompt, so write the pro
   <ParameterField id="submit-request-prompt" name="prompt" type="string">
     Text instructions for the generated video. Reference supplied assets with
     tags such as `[image 1]`, `[video 1]`, and `[audio 1]`. Optional for some
-    SeeDance 2.5 audio-only requests; required for the other documented modes.
+    A prompt is optional when media is supplied. Text-only requests require a prompt.
   </ParameterField>
   <ParameterField id="submit-request-model" name="model" type="string" required>
-    Any model listed under [Supported Models](#supported-models). SeeDance 2.5 is
+    Any model listed under [Supported Models](#supported-models). SeeDance 2.5 or 2.6 is
     required for audio-only, editing, and extension workflows.
   </ParameterField>
   <ParameterField id="submit-request-images" name="images" type="string[]">
     One or two first/last-frame image URLs, or reference image URLs when
     `metadata.imageMode` is `reference`. Reference mode accepts up to **9**
-    images on 2.0 and **30** on 2.5.
+    images on 2.0 and **30** (Flash: **10**) on 2.5 or 2.6.
   </ParameterField>
   <ParameterField id="submit-request-duration" name="duration" type="integer">
     Output duration in seconds. SeeDance 2.0 defaults to `5` and accepts `4`–`15`
-    or `-1`; 2.5 defaults to `-1` and accepts `4`–`30` or `-1`. Editing accepts
+    or `-1`; 2.5 or 2.6 defaults to `-1` and accepts `4`–`30` or `-1`. Editing accepts
     `-1` only.
   </ParameterField>
   <ParameterField id="submit-request-size" name="size" type="string">
@@ -369,7 +391,7 @@ The task type is inferred from the input assets and the prompt, so write the pro
         type="string"
       >
         Output aspect ratio. Defaults to `adaptive`; accepts `16:9`, `4:3`,
-        `1:1`, `3:4`, `9:16`, `21:9`, or `adaptive`. Some SeeDance 2.5 modes
+        `1:1`, `3:4`, `9:16`, `21:9`, or `adaptive`. Some SeeDance 2.5 and 2.6 modes
         accept `adaptive` only.
       </ParameterField>
       <ParameterField
@@ -378,15 +400,15 @@ The task type is inferred from the input assets and the prompt, so write the pro
         type="string[]"
       >
         Reference or source video URLs. Accepts up to **3** videos on 2.0 and
-        **10** on 2.5; required for video editing and extension.
+        **10** (Flash: **5**) on 2.5 or 2.6; required for video editing and extension.
       </ParameterField>
       <ParameterField
         id="submit-request-metadata-reference-audio"
         name="referenceAudio"
         type="string[]"
       >
-        Reference audio URLs. Accepts up to **3** clips on 2.0 and **10** on
-        2.5. SeeDance 2.0 also requires at least one reference image or video.
+        Reference audio URLs. Accepts up to **3** clips on 2.0 and **10** (Flash: **5**) on
+        2.5 or 2.6. SeeDance 2.0 also requires at least one reference image or video.
       </ParameterField>
       <ParameterField
         id="submit-request-metadata-resolution"
@@ -429,7 +451,7 @@ The task type is inferred from the input assets and the prompt, so write the pro
         name="output_format"
         type="string"
       >
-        SeeDance 2.5 only. Accepts `mp4` (default) or high-colour-precision `mov`.
+        SeeDance 2.5 and 2.6 only. Accepts `mp4` (default) or high-colour-precision `mov`.
       </ParameterField>
       <ParameterField
         id="submit-request-metadata-priority"
